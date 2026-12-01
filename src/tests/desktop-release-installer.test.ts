@@ -15,10 +15,9 @@ const portable = {
 };
 
 describe('findInstaller', () => {
-  it('takes the hash from the release notes', () => {
-    const body = `**SHA-256**\n- \`H-PDF-Full-1.0.6-Windows-x64-Setup.exe\`: \`${HASH.toUpperCase()}\`\n- \`H-PDF-Full-1.0.6-Windows-x64-Portable.exe\`: \`${'b'.repeat(64)}\``;
+  it("takes the hash from GitHub's own digest", () => {
     expect(
-      findInstaller({ assets: [portable, setup()], body }, PREFIX)
+      findInstaller({ assets: [portable, setup({ digest: `sha256:${HASH}` })] }, PREFIX)
     ).toEqual({
       name: 'H-PDF-Full-1.0.6-Windows-x64-Setup.exe',
       url: `${PREFIX}1.0.6/H-PDF-Full-1.0.6-Windows-x64-Setup.exe`,
@@ -27,16 +26,32 @@ describe('findInstaller', () => {
     });
   });
 
-  it("prefers GitHub's own digest", () => {
+  it('accepts an uppercase hex digest from GitHub', () => {
     const found = findInstaller(
-      { assets: [setup({ digest: `sha256:${'c'.repeat(64)}` })], body: '' },
+      { assets: [setup({ digest: `sha256:${HASH.toUpperCase()}` })] },
       PREFIX
     );
-    expect(found?.sha256).toBe('c'.repeat(64));
+    expect(found?.sha256).toBe(HASH);
   });
 
-  it('gives up without a hash to check against', () => {
-    expect(findInstaller({ assets: [setup()], body: 'notes' }, PREFIX)).toBe(
+  it('never trusts a hash written in the release notes', () => {
+    // The notes are free text: whoever can edit them could point the check at
+    // a different file. Without the asset digest there is nothing to verify.
+    const releaseWithNotes = {
+      assets: [setup()],
+      body: `- \`H-PDF-Full-1.0.6-Windows-x64-Setup.exe\`: \`${HASH}\``,
+    };
+    expect(findInstaller(releaseWithNotes, PREFIX)).toBe(null);
+  });
+
+  it('gives up on a digest that is not a SHA-256', () => {
+    expect(
+      findInstaller({ assets: [setup({ digest: 'sha512:abc' })] }, PREFIX)
+    ).toBe(null);
+    expect(
+      findInstaller({ assets: [setup({ digest: `sha256:${'a'.repeat(32)}` })] }, PREFIX)
+    ).toBe(null);
+    expect(findInstaller({ assets: [setup({ digest: 'deadbeef' })] }, PREFIX)).toBe(
       null
     );
   });
@@ -67,5 +82,71 @@ describe('findInstaller', () => {
     expect(
       findInstaller({ assets: [{ ...portable, digest: `sha256:${HASH}` }] }, PREFIX)
     ).toBe(null);
+  });
+
+  it('ignores a notes hash that disagrees with the GitHub digest', () => {
+    // Both sources present with different values: only GitHub's digest counts,
+    // so rewriting the notes cannot redirect the update check.
+    const conflicting = {
+      assets: [setup({ digest: `sha256:${HASH}` })],
+      body: `- \`H-PDF-Full-1.0.6-Windows-x64-Setup.exe\`: \`${'b'.repeat(64)}\``,
+    };
+    expect(findInstaller(conflicting, PREFIX)?.sha256).toBe(HASH);
+  });
+
+  it('fails closed on a malformed release payload', () => {
+    // The GitHub response is untrusted JSON: every field is validated before
+    // the app downloads and verifies anything with it.
+    expect(findInstaller({}, PREFIX)).toBe(null);
+    expect(findInstaller({ assets: 'not-an-array' }, PREFIX)).toBe(null);
+    expect(
+      findInstaller(
+        {
+          assets: [
+            { name: 42, browser_download_url: `${PREFIX}x`, digest: `sha256:${HASH}` },
+          ],
+        },
+        PREFIX
+      )
+    ).toBe(null);
+    const noUrl = {
+      assets: [setup({ browser_download_url: undefined, digest: `sha256:${HASH}` })],
+    };
+    expect(findInstaller(noUrl, PREFIX)).toBe(null);
+    const numericUrl = {
+      assets: [setup({ browser_download_url: 1234, digest: `sha256:${HASH}` })],
+    };
+    expect(findInstaller(numericUrl, PREFIX)).toBe(null);
+  });
+
+  it('rejects a digest with anything beyond 64 hex digits', () => {
+    expect(
+      findInstaller({ assets: [setup({ digest: `sha256:${HASH}ff` })] }, PREFIX)
+    ).toBe(null);
+    expect(findInstaller({ assets: [setup({ digest: 'sha256:' })] }, PREFIX)).toBe(
+      null
+    );
+    // The prefix is compared exactly as GitHub writes it; a deviation fails
+    // closed rather than being guessed at.
+    expect(
+      findInstaller({ assets: [setup({ digest: `SHA256:${HASH}` })] }, PREFIX)
+    ).toBe(null);
+  });
+
+  it('uses size 0 when the asset has no usable size', () => {
+    // main.ts falls back to installer.size for download progress; a missing or
+    // non-numeric size must not leak NaN into the progress calculation.
+    expect(
+      findInstaller(
+        { assets: [setup({ size: '144000000', digest: `sha256:${HASH}` })] },
+        PREFIX
+      )?.size
+    ).toBe(0);
+    expect(
+      findInstaller(
+        { assets: [setup({ size: null, digest: `sha256:${HASH}` })] },
+        PREFIX
+      )?.size
+    ).toBe(0);
   });
 });

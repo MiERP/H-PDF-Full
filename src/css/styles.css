@@ -2717,76 +2717,6 @@ details > summary .icon {
   color: var(--lp-text-2);
 }
 
-.nav-products {
-  position: relative;
-}
-
-.nav-products-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.nav-products-chevron {
-  width: 16px;
-  height: 16px;
-  transition: transform 0.2s;
-}
-
-.nav-products-trigger[aria-expanded='true'] .nav-products-chevron {
-  transform: rotate(180deg);
-}
-
-.nav-products-menu {
-  position: absolute;
-  top: calc(100% + 14px);
-  left: 50%;
-  z-index: 40;
-  width: 320px;
-  padding: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  background: #272c32;
-  box-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.7);
-  transform: translateX(-50%);
-}
-
-.nav-products-menu a {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px;
-  border-radius: 8px;
-  transition: background-color 0.2s;
-}
-
-.nav-products-menu a:hover {
-  background: #353b42;
-}
-
-.nav-product-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  text-align: left;
-}
-
-.nav-product-text b {
-  font-size: 14px;
-  font-weight: 600;
-  color: #fff;
-}
-
-.nav-product-text small {
-  font-size: 12px;
-  line-height: 1.45;
-  color: #a3a3a0;
-}
-
 .faq-list {
   max-width: 820px;
   margin: 0 auto;
@@ -2875,35 +2805,6 @@ details > summary .icon {
 
 .faq-d-a p + p {
   margin-top: 0.75rem;
-}
-
-.mobile-products-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.mobile-products-chevron {
-  width: 16px;
-  height: 16px;
-  transition: transform 0.2s;
-}
-
-.mobile-products-trigger[aria-expanded='true'] .mobile-products-chevron {
-  transform: rotate(180deg);
-}
-
-.mobile-products-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.25rem 0;
 }
 
 /* ---- Tool workspace (desktop/workspace.ts): once a file is open in the PDF

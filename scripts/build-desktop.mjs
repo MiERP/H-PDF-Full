@@ -43,7 +43,7 @@ execSync('npx vite build', {
     VITE_BRAND_NAME: 'H-PDF-Full',
     VITE_BRAND_LOGO: 'images/h-pdf-logo.svg',
     VITE_FOOTER_TEXT:
-      '© 2026 H-PDF-Full · Phạm Văn Long - HAVS. Phần mềm miễn phí, nghiêm cấm mọi hành vi thương mại. Dựa trên BentoPDF (AGPL-3.0).',
+      '© 2026 H-PDF-Full · Phạm Văn Long - HAVS. Phần mềm tự do, phát hành theo AGPL-3.0. Dựa trên BentoPDF.',
     VITE_DEFAULT_LANGUAGE: 'vi',
     // OCR language packs offered as downloads (desktop/app/modules-manifest.json).
     VITE_TESSERACT_AVAILABLE_LANGUAGES: 'vie,eng',
@@ -56,10 +56,31 @@ execSync('npx vite build', {
 
 // 2. Compile desktop TypeScript files (Electron main, preload, protocol, modules-manager)
 console.log('2. Compiling desktop Electron processes...');
+// Stale output from an earlier build must not be packaged (e.g. the ESM
+// preload.js that the sandboxed preload replaced).
+rmSync(resolve(root, 'desktop', 'dist'), { recursive: true, force: true });
 execSync('npx tsc -p desktop/tsconfig.json', {
   cwd: root,
   stdio: 'inherit',
 });
+
+// The preload runs in a sandboxed renderer: Electron then loads it as a plain
+// CommonJS script that may only `require('electron')`, and never an ES module
+// or a project file. Bundle it into one CJS file, and drop the ESM copy tsc
+// just wrote.
+console.log('   Bundling the sandboxed preload...');
+const { build } = await import('esbuild');
+await build({
+  entryPoints: [resolve(root, 'desktop', 'src', 'preload.ts')],
+  outfile: resolve(root, 'desktop', 'dist', 'preload.cjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node22',
+  external: ['electron'],
+  logLevel: 'warning',
+});
+rmSync(resolve(root, 'desktop', 'dist', 'preload.js'), { force: true });
 
 // The main process needs `tar` at runtime. It is installed inside desktop/
 // so the package carries only that, not the web app's dependencies (those

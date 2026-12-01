@@ -74,8 +74,6 @@ function loadPages(): Set<string> {
     'privacy',
     'terms',
     'licensing',
-    'kura',
-    'hyper-compress',
     'tools',
     '404',
     'pdf-converter',
@@ -540,8 +538,6 @@ const WEB_ONLY_ENTRIES = new Set([
   'privacy',
   'terms',
   'licensing',
-  'kura',
-  'hyper-compress',
   'tools',
   '404',
   'pdf-converter',
@@ -702,8 +698,6 @@ export default defineConfig(() => {
           privacy: resolve(__dirname, 'privacy.html'),
           terms: resolve(__dirname, 'terms.html'),
           licensing: resolve(__dirname, 'licensing.html'),
-          kura: resolve(__dirname, 'kura.html'),
-          'hyper-compress': resolve(__dirname, 'hyper-compress.html'),
           tools: resolve(__dirname, 'tools.html'),
           // Desktop-only pages: engine management remains available even
           // though the introduction page is no longer part of the app.

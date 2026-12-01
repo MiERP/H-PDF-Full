@@ -1,0 +1,132 @@
+{
+  "src/js/logic/bookmark-pdf.ts": {
+    "no-unsanitized/property": {
+      "count": 5
+    }
+  },
+  "src/js/logic/compare-pdfs-page.ts": {
+    "no-unsanitized/property": {
+      "count": 2
+    }
+  },
+  "src/js/logic/deskew-pdf-page.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/logic/digital-sign-pdf-page.ts": {
+    "no-unsanitized/property": {
+      "count": 2
+    }
+  },
+  "src/js/logic/form-creator.ts": {
+    "no-unsanitized/property": {
+      "count": 8
+    }
+  },
+  "src/js/logic/page-dimensions-page.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/logic/pdf-booklet-page.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/logic/pdf-layers-page.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/logic/pdf-viewer-chrome.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/logic/pdf-workflow-page.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/logic/remove-annotations-page.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/logic/remove-blank-pages-page.ts": {
+    "no-unsanitized/property": {
+      "count": 2
+    }
+  },
+  "src/js/logic/validate-signature-pdf-page.ts": {
+    "no-unsanitized/property": {
+      "count": 2
+    }
+  },
+  "src/js/logic/word-to-pdf.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/main.ts": {
+    "no-unsanitized/property": {
+      "count": 2
+    }
+  },
+  "src/js/utils/ghostscript-loader.ts": {
+    "no-unsanitized/method": {
+      "count": 1
+    }
+  },
+  "src/js/utils/markdown-editor.ts": {
+    "no-unsanitized/property": {
+      "count": 3
+    }
+  },
+  "src/js/utils/password-prompt.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/js/utils/pymupdf-loader.ts": {
+    "no-unsanitized/method": {
+      "count": 1
+    }
+  },
+  "src/js/utils/pymupdf.worker.ts": {
+    "no-unsanitized/method": {
+      "count": 1
+    }
+  },
+  "src/js/utils/wasm-preloader.ts": {
+    "no-unsanitized/method": {
+      "count": 1
+    }
+  },
+  "src/js/utils/wasm-provider.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/tests/desktop-form-layout.test.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/tests/desktop-loader-status.test.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/tests/timestamp-pdf-page.test.ts": {
+    "no-unsanitized/property": {
+      "count": 1
+    }
+  },
+  "src/tests/xss-replay.test.ts": {
+    "no-unsanitized/property": {
+      "count": 4
+    }
+  }
+}

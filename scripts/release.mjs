@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /**
- * Release one desktop edition.
+ * Release H-PDF: both editions, one command.
  *
- * One command does the whole chain, so the version and the installer can
+ * One command does the whole chain, so the version and the installers can
  * never drift apart:
  *
  *   1. bump the version everywhere (scripts/version.mjs)
  *   2. typecheck and test
- *   3. build the Windows installer/portable
- *   4. commit the version files
- *   5. attach the installers, SHA-256 sums and a source archive to a GitHub
- *      release. The release tag is created on GitHub at the pushed commit;
- *      the app's update check reads that tag.
+ *   3. build the Full Windows installer/portable
+ *   4. bump, build and commit the Lite edition from the `lite` worktree
+ *   5. commit the version files on `main`
+ *   6. attach both editions' installers, SHA-256 sums and source archives to
+ *      one GitHub release. The release tag is created on GitHub at the pushed
+ *      commit; the app's update check reads that tag.
  *
  * Usage:
  *   npm run release                 # patch
@@ -20,10 +21,16 @@
  *
  * Options (after `--`):
  *   --skip-tests   skip tsc + vitest
- *   --skip-build   reuse the files already in release/
+ *   --skip-build   republish the build already in release/ (no version bump)
+ *   --no-lite      skip the Lite edition (not recommended: a release ships both)
  *   --no-push      commit locally, do not touch GitHub
  *   --no-github    push, but do not create the release
  *   --allow-dirty  do not require a clean working tree
+ *
+ * The Lite edition is built from the `lite` worktree (default `.worktrees/lite`,
+ * override with LITE_DIR). Its checkout has to be on the `lite` branch, clean,
+ * with its dependencies installed. The branch is pushed to the same remote as
+ * `main` unless LITE_REMOTE names another one.
  *
  * The GitHub repository is taken from the `origin` remote (or from
  * package.json's `repository`). `gh` must be authenticated, or GH_TOKEN must
@@ -43,7 +50,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   checkVersions,
@@ -51,6 +58,7 @@ import {
   readAppVersion,
   setAppVersion,
 } from './version.mjs';
+import { buildChecksums, buildReleaseNotes } from './release-notes.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -144,100 +152,160 @@ function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
-function releaseArtifacts(productName, version) {
-  const dir = join(root, 'release');
-  if (!existsSync(dir)) fail('release/ does not exist. Run the build first.');
+function releaseArtifacts(dir, productName, version) {
+  const releaseDir = join(dir, 'release');
+  if (!existsSync(releaseDir)) {
+    fail(`${releaseDir} does not exist. Run the build first.`);
+  }
   const prefix = `${productName}-${version}-`;
   const extensions = ['.exe', '.dmg', '.AppImage', '.deb'];
-  const files = readdirSync(dir)
+  const files = readdirSync(releaseDir)
     .filter(
       (name) =>
         name.startsWith(prefix) && extensions.some((ext) => name.endsWith(ext))
     )
-    .filter((name) => statSync(join(dir, name)).isFile())
+    .filter((name) => statSync(join(releaseDir, name)).isFile())
     .sort();
   const setup = `${productName}-${version}-Windows-x64-Setup.exe`;
   if (!files.includes(setup)) {
     fail(
-      `Missing ${setup} in release/. Build the Windows installer before releasing.`
+      `Missing ${setup} in ${releaseDir}. Build the Windows installer before releasing.`
     );
   }
-  return files.map((name) => join(dir, name));
+  return files.map((name) => join(releaseDir, name));
 }
 
-function makeSourceArchive(productName, version) {
-  const target = join(root, 'release', `${productName}-${version}-Source.zip`);
-  run('git', [
-    'archive',
-    '--format=zip',
-    `--prefix=${productName}-${version}/`,
-    '-o',
-    target,
-    'HEAD',
-  ]);
+function makeSourceArchive(dir, productName, version) {
+  const target = join(dir, 'release', `${productName}-${version}-Source.zip`);
+  execFileSync(
+    'git',
+    [
+      '-C',
+      dir,
+      'archive',
+      '--format=zip',
+      `--prefix=${productName}-${version}/`,
+      '-o',
+      target,
+      'HEAD',
+    ],
+    { stdio: 'inherit' }
+  );
   console.log(`📦 Source archive: ${target}`);
   return target;
 }
 
-function makeChecksums(productName, version, files) {
-  const lines = files.map(
-    (file) => `${sha256(file)}  ${file.split(/[\\/]/).pop()}`
+/** Writes one SHA256SUMS file covering every asset of every edition. */
+function makeChecksums(version, files) {
+  const text = buildChecksums(
+    files.map((file) => ({ sha256: sha256(file), name: basename(file) }))
   );
-  const target = join(
-    root,
-    'release',
-    `SHA256SUMS-${productName}-${version}.txt`
-  );
-  writeFileSync(target, lines.join('\n') + '\n');
+  const target = join(root, 'release', `SHA256SUMS-H-PDF-${version}.txt`);
+  writeFileSync(target, text);
   console.log(`🔐 Checksums: ${target}`);
-  return target;
+  return { path: target, text };
 }
 
-function releaseNotes({ productName, version, tag, repo, files, checksums }) {
-  const displayName = productName.replace(/-([^-]+)$/, ' $1');
-  const downloads = files
-    .filter((file) => !file.endsWith('-Source.zip'))
-    .map((file) => {
-      const name = file.split(/[\\/]/).pop();
-      const url = `https://github.com/${repo}/releases/download/${tag}/${name}`;
-      return `- [${name}](${url})`;
-    })
-    .join('\n');
-  const hashes = checksums
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [hash, name] = line.split(/\s{2}/);
-      return `\`${name}\`: \`${hash}\``;
-    })
-    .join('\n');
+/**
+ * The Lite edition, built from its own worktree: separate source, separate
+ * product name, same version and the same GitHub release.
+ */
+function openLiteEdition() {
+  const dir = resolve(process.env.LITE_DIR || join(root, '.worktrees', 'lite'));
+  if (!existsSync(join(dir, 'package.json'))) {
+    fail(
+      `Lite worktree not found at ${dir}. Check it out with "git worktree add .worktrees/lite lite", install its dependencies, or pass --no-lite.`
+    );
+  }
+  const gitLite = (gitArgs) => capture('git', ['-C', dir, ...gitArgs]);
+  const runLite = (command, commandArgs) =>
+    execFileSync(command, commandArgs, { cwd: dir, stdio: 'inherit' });
 
-  return `# ${displayName} ${version}
+  const branch = gitLite(['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (branch !== 'lite') {
+    fail(`The Lite worktree at ${dir} is on "${branch}", expected "lite".`);
+  }
+  const wasClean = gitLite(['status', '--porcelain']) === '';
+  if (!wasClean && !flags.has('--allow-dirty')) {
+    fail(`The Lite worktree at ${dir} is not clean. Commit or stash first.`);
+  }
+  if (!existsSync(join(dir, 'node_modules'))) {
+    fail(`The Lite worktree has no node_modules. Run "npm install" in ${dir}.`);
+  }
 
-Bộ công cụ PDF tiếng Việt chạy hoàn toàn trên máy: đọc, sửa, chuyển đổi, nén, ký và bảo vệ tài liệu. Tệp không rời khỏi máy.
+  const builder = JSON.parse(
+    readFileSync(join(dir, 'electron-builder.json'), 'utf8')
+  );
+  const productName = builder.productName;
+  if (!productName) {
+    fail('The Lite worktree has no productName in electron-builder.json.');
+  }
+  if (!/lite/i.test(productName)) {
+    fail(`Expected a Lite productName, found "${productName}".`);
+  }
 
-## Tải về
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  // Where the branch pointed before this run: an interrupted release must put
+  // it back, otherwise the next attempt finds the version already bumped and
+  // "nothing to commit".
+  const baseRevision = gitLite(['rev-parse', 'HEAD']);
 
-${downloads}
-
-- \`Source.zip\`: mã nguồn đầy đủ của đúng phiên bản này (GitHub cũng đính kèm Source code tự động).
-
-## Kiểm tra tệp
-
-SHA-256 của từng tệp:
-
-${hashes}
-
-## Cài đặt
-
-- **Windows 10/11 64-bit:** chạy tệp \`Setup.exe\` (cài cho tài khoản hiện tại, không cần quyền Administrator, có nút *Cập nhật và khởi động lại* trong ứng dụng).
-- **Bản Portable:** chạy trực tiếp \`Portable.exe\`, không cần cài; bản này mở trang tải khi có bản mới.
-- Bộ cài chưa có chữ ký số: Windows SmartScreen có thể hỏi, bấm **More info › Run anyway**.
-
-Nút **Kiểm tra cập nhật** trong ứng dụng đọc \`${tag}\` của release mới nhất trên GitHub; vì vậy đừng đánh dấu release này là bản cũ.
-
-Giấy phép: AGPL-3.0. Dựa trên BentoPDF (© BentoPDF Contributors).
-`;
+  return {
+    dir,
+    productName,
+    baseRevision,
+    bumpTo(version) {
+      runLite(process.execPath, [
+        join(dir, 'scripts', 'version.mjs'),
+        'set',
+        version,
+      ]);
+      console.log(`📦 Lite version set to ${version}`);
+    },
+    build() {
+      console.log('🔨 Building the Lite installer...');
+      runLite(npm, ['run', 'desktop:dist']);
+    },
+    commit(version) {
+      const message = `Release v${version}`;
+      runLite('git', ['add', ...RELEASE_FILES]);
+      try {
+        runLite('git', ['commit', '-m', message]);
+      } catch (error) {
+        // An earlier run may have committed and pushed before failing later.
+        // Reusing that commit is what makes a retry possible.
+        const head = gitLite(['log', '-1', '--format=%s']).trim();
+        if (head !== message) throw error;
+        console.log(`ℹ️  Lite branch already has ${message}; reusing it.`);
+      }
+      console.log('💾 Committed the Lite version');
+    },
+    push() {
+      const liteRemote = process.env.LITE_REMOTE || remoteName;
+      runLite('git', ['push', liteRemote, 'HEAD:lite']);
+    },
+    /** Drop the commit this run made on the Lite branch. */
+    resetToBase() {
+      if (!wasClean) {
+        // The worktree had local changes (--allow-dirty): a hard reset would
+        // destroy them, so leave the branch as it is and say so.
+        console.warn(
+          `⚠️  Lite branch not reset: ${dir} had uncommitted changes. Remove the "Release v" commit by hand.`
+        );
+        return;
+      }
+      runLite('git', ['reset', '--hard', baseRevision]);
+      console.log(`↩️  Lite branch reset to ${baseRevision.slice(0, 7)}`);
+    },
+    restore() {
+      if (!wasClean) return; // never discard edits this run did not make
+      try {
+        runLite('git', ['checkout', '--', ...RELEASE_FILES]);
+      } catch {
+        // Nothing to restore.
+      }
+    },
+  };
 }
 
 function ghAvailable() {
@@ -249,18 +317,13 @@ function ghAvailable() {
   }
 }
 
-function publishRelease({
-  tag,
-  repo,
-  productName,
-  version,
-  assets,
-  notesPath,
-}) {
+function publishRelease({ tag, repo, version, assets, notesPath }) {
   if (!ghAvailable()) {
     fail('gh is not authenticated. Run `gh auth login` or set GH_TOKEN.');
   }
-  const title = `${productName} ${version}`;
+  // One release carries both editions, so the title names the product line,
+  // not one installer's productName.
+  const title = `H-PDF ${version}`;
   let exists = false;
   try {
     capture('gh', ['release', 'view', tag, '--repo', repo]);
@@ -335,7 +398,11 @@ function main() {
   }
 
   const current = readAppVersion();
-  const version = nextVersion(current, type);
+  // `--skip-build` republishes the build already in release/: it keeps the
+  // current version (bumping first would look for files that do not exist) and
+  // makes no commit, because nothing changed.
+  const reuseBuild = flags.has('--skip-build');
+  const version = reuseBuild ? current : nextVersion(current, type);
   const tag = `v${version}`;
 
   const pkg = readJson('package.json');
@@ -347,11 +414,26 @@ function main() {
     console.log('ℹ️  Root and desktop versions differed; syncing them now.');
   }
 
-  console.log(`🚀 ${productName} ${current} → ${version} (${type})`);
+  if (reuseBuild) {
+    console.log(
+      `♻️  --skip-build: republishing ${productName} ${version} from release/ (no version bump).`
+    );
+  } else {
+    console.log(`🚀 ${productName} ${current} → ${version} (${type})`);
+  }
+
+  // Both editions ship in one release. `--no-lite` exists for an emergency
+  // rebuild only; RELEASE.md says so.
+  const lite = flags.has('--no-lite') ? null : openLiteEdition();
 
   let committed = false;
+  let liteCommitted = false;
+  let litePushed = false;
   try {
-    setAppVersion(version, { bumpChartVersion: true });
+    if (!reuseBuild) {
+      setAppVersion(version, { bumpChartVersion: true });
+    }
+    // Always check: a repo whose version files already disagree must not ship.
     const check = checkVersions();
     if (check.mismatches.length > 0) {
       fail(`Version check failed: ${JSON.stringify(check.mismatches)}`);
@@ -364,24 +446,47 @@ function main() {
       runShell('npm run test:run');
     }
 
-    if (!flags.has('--skip-build')) {
-      console.log('🔨 Building the Windows installers...');
+    if (!reuseBuild) {
+      console.log('🔨 Building the Full Windows installers...');
       runShell('npm run desktop:dist');
     }
 
-    const installers = releaseArtifacts(productName, version);
+    const installers = releaseArtifacts(root, productName, version);
 
-    run('git', ['add', ...RELEASE_FILES]);
-    run('git', ['commit', '-m', `Release v${version}`]);
-    committed = true;
-    console.log(`💾 Committed version ${version}`);
+    let liteInstallers = [];
+    if (lite) {
+      if (!reuseBuild) lite.bumpTo(version);
+      if (!reuseBuild) lite.build();
+      liteInstallers = releaseArtifacts(lite.dir, lite.productName, version);
+      if (!reuseBuild) {
+        lite.commit(version);
+        liteCommitted = true;
+      }
+    }
 
-    const source = makeSourceArchive(productName, version);
-    const sums = makeChecksums(productName, version, [...installers, source]);
+    if (!reuseBuild) {
+      run('git', ['add', ...RELEASE_FILES]);
+      run('git', ['commit', '-m', `Release v${version}`]);
+      committed = true;
+      console.log(`💾 Committed version ${version}`);
+    }
+
+    const source = makeSourceArchive(root, productName, version);
+    const liteSource = lite
+      ? makeSourceArchive(lite.dir, lite.productName, version)
+      : null;
+
+    const assets = [
+      ...installers,
+      source,
+      ...liteInstallers,
+      ...(liteSource ? [liteSource] : []),
+    ];
+    const sums = makeChecksums(version, assets);
     const notesPath = join(
       root,
       'release',
-      `RELEASE_NOTES-${productName}-${version}.md`
+      `RELEASE_NOTES-H-PDF-${version}.md`
     );
 
     let repo = 'OWNER/REPO';
@@ -393,13 +498,30 @@ function main() {
 
     writeFileSync(
       notesPath,
-      releaseNotes({
-        productName,
+      buildReleaseNotes({
         version,
         tag,
         repo,
-        files: [...installers, source],
-        checksums: readFileSync(sums, 'utf8'),
+        editions: [
+          {
+            productName,
+            label:
+              'Bản đầy đủ (Full) — kèm sẵn PyMuPDF, Ghostscript, LibreOffice, OCR và CoherentPDF',
+            files: installers.map((file) => basename(file)),
+            source: basename(source),
+          },
+          ...(lite && liteSource
+            ? [
+                {
+                  productName: lite.productName,
+                  label: 'Bản gọn (Lite) — không kèm bộ xử lý nặng',
+                  files: liteInstallers.map((file) => basename(file)),
+                  source: basename(liteSource),
+                },
+              ]
+            : []),
+        ],
+        checksums: sums.text,
       })
     );
 
@@ -413,6 +535,11 @@ function main() {
 
     console.log(`📤 Pushing to ${repo}...`);
     run('git', ['push', remoteName, `HEAD:main`]);
+    if (lite) {
+      console.log('📤 Pushing the Lite branch...');
+      lite.push();
+      litePushed = true;
+    }
 
     if (flags.has('--no-github')) {
       console.log('⏭️  --no-github: pushed without creating a release.');
@@ -422,13 +549,28 @@ function main() {
     publishRelease({
       tag,
       repo,
-      productName,
       version,
-      assets: [...installers, source, sums],
+      assets: [...assets, sums.path],
       notesPath,
     });
   } catch (error) {
-    if (!committed) restoreVersionFiles();
+    // Roll back only what this run changed. With --skip-build nothing was
+    // bumped, so restoring would discard edits the run never made.
+    if (!reuseBuild && !committed) restoreVersionFiles();
+    if (lite && !reuseBuild) {
+      if (litePushed) {
+        // The commit is already on the remote: rewinding the local branch
+        // would make the next push a non-fast-forward. Keep it; a retry
+        // reuses it (see commit()).
+        console.warn(
+          '⚠️  Lite branch was already pushed: keeping its release commit. Fix the failure and run again.'
+        );
+      } else if (liteCommitted) {
+        lite.resetToBase();
+      } else {
+        lite.restore();
+      }
+    }
     throw error;
   }
 }

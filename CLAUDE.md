@@ -15,7 +15,7 @@ npm run dev                 # Vite dev server, http://localhost:5173
 npm run test:run            # Vitest, single pass (npm test = watch-capable CLI)
 npx vitest run src/tests/rotate-pdf-page.test.ts   # one file
 npx vitest run -t "name of the test"           # one test by name
-npm run test:coverage       # 80% thresholds enforced
+npm run test:coverage       # coverage floors enforced (ratchet, see vitest.config.ts)
 npx tsc --noEmit            # typecheck (CI runs this before tests)
 npm run lint                # eslint; lint:fix to autofix
 npm run format              # prettier --write .
@@ -30,7 +30,7 @@ npm run desktop:dist:all    # + electron-builder -mwl
 npm run desktop:modules-pack  # offline engine pack -> release/h-pdf-modules/
 ```
 
-- This fork has no CI for tests (upstream runs `npx tsc --noEmit` then `npm run test:run` on Node 20), so run both by hand. Its only workflow, `.github/workflows/desktop-release.yml`, is run by hand (workflow_dispatch with a tag): it checks out that tag, builds the macOS DMGs (x64, arm64) and the Linux AppImage/deb, and attaches them plus a SHA256SUMS file to the tag's release. Lint runs via husky `lint-staged` on commit (eslint --fix + prettier).
+- CI lives in `.github/workflows/ci.yml`: on every push to `main`/`lite` and on PRs it runs `tsc` (web + desktop), `npm run test:run`, `npm run test:coverage`, `eslint --max-warnings`, the security lint/patterns, and `npm audit --omit=dev`; a separate informational job runs the full audit. `.github/workflows/desktop-release.yml` is still run by hand (workflow_dispatch with a tag): it checks out that tag, builds the macOS DMGs (x64, arm64) and the Linux AppImage/deb, and attaches them plus a SHA256SUMS file to the tag's release. Lint also runs via husky `lint-staged` on commit (eslint --fix + prettier).
 - **Windows caveat:** `npm run build` and the `build:*` / `serve*` scripts use POSIX inline env syntax (`NODE_OPTIONS='…' node …`, `COMPRESSION_MODE=g npm run build`) and do not work under cmd/PowerShell. Use Git Bash/WSL, or run the steps individually. The `desktop*` scripts are cross-platform because `scripts/build-desktop.mjs` sets env vars itself and calls `npx vite build` directly.
 - `npm run build` is a long pipeline, not just `vite build`: generate blog → generate static tool links → `tsc` → `vite build` → SEO enhancement → per-language static pages → sitemap → security headers → SEO audit. `build:docker` and the desktop build run plain `vite build` and skip the rest.
 - `vitest.config.ts` is the effective test config (jsdom, globals, `src/tests/setup.ts`, includes `src/**/*.{test,spec}.{js,ts}`); the `test` block in `vite.config.ts` is shadowed by it.
