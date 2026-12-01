@@ -15,10 +15,12 @@ const portable = {
 };
 
 describe('findInstaller', () => {
-  it('takes the hash from the release notes', () => {
-    const body = `**SHA-256**\n- \`H-PDF-Lite-1.0.6-Windows-x64-Setup.exe\`: \`${HASH.toUpperCase()}\`\n- \`H-PDF-Lite-1.0.6-Windows-x64-Portable.exe\`: \`${'b'.repeat(64)}\``;
+  it("takes the hash from GitHub's own digest", () => {
     expect(
-      findInstaller({ assets: [portable, setup()], body }, PREFIX)
+      findInstaller(
+        { assets: [portable, setup({ digest: `sha256:${HASH}` })] },
+        PREFIX
+      )
     ).toEqual({
       name: 'H-PDF-Lite-1.0.6-Windows-x64-Setup.exe',
       url: `${PREFIX}1.0.6/H-PDF-Lite-1.0.6-Windows-x64-Setup.exe`,
@@ -27,18 +29,37 @@ describe('findInstaller', () => {
     });
   });
 
-  it("prefers GitHub's own digest", () => {
+  it('accepts an uppercase hex digest from GitHub', () => {
     const found = findInstaller(
-      { assets: [setup({ digest: `sha256:${'c'.repeat(64)}` })], body: '' },
+      { assets: [setup({ digest: `sha256:${HASH.toUpperCase()}` })] },
       PREFIX
     );
-    expect(found?.sha256).toBe('c'.repeat(64));
+    expect(found?.sha256).toBe(HASH);
   });
 
-  it('gives up without a hash to check against', () => {
-    expect(findInstaller({ assets: [setup()], body: 'notes' }, PREFIX)).toBe(
-      null
-    );
+  it('never trusts a hash written in the release notes', () => {
+    // The notes are free text: whoever can edit them could point the check at
+    // a different file. Without the asset digest there is nothing to verify.
+    const releaseWithNotes = {
+      assets: [setup()],
+      body: `- \`H-PDF-Lite-1.0.6-Windows-x64-Setup.exe\`: \`${HASH}\``,
+    };
+    expect(findInstaller(releaseWithNotes, PREFIX)).toBe(null);
+  });
+
+  it('gives up on a digest that is not a SHA-256', () => {
+    expect(
+      findInstaller({ assets: [setup({ digest: 'sha512:abc' })] }, PREFIX)
+    ).toBe(null);
+    expect(
+      findInstaller(
+        { assets: [setup({ digest: `sha256:${'a'.repeat(32)}` })] },
+        PREFIX
+      )
+    ).toBe(null);
+    expect(
+      findInstaller({ assets: [setup({ digest: 'deadbeef' })] }, PREFIX)
+    ).toBe(null);
   });
 
   it('gives a 32-bit app the x86 installer, never the x64 one', () => {
@@ -60,12 +81,16 @@ describe('findInstaller', () => {
 
   it('only takes installers from our releases', () => {
     const elsewhere = setup({
-      browser_download_url: 'https://example.com/H-PDF-Lite-1.0.6-Windows-x64-Setup.exe',
+      browser_download_url:
+        'https://example.com/H-PDF-Lite-1.0.6-Windows-x64-Setup.exe',
       digest: `sha256:${HASH}`,
     });
     expect(findInstaller({ assets: [elsewhere] }, PREFIX)).toBe(null);
     expect(
-      findInstaller({ assets: [{ ...portable, digest: `sha256:${HASH}` }] }, PREFIX)
+      findInstaller(
+        { assets: [{ ...portable, digest: `sha256:${HASH}` }] },
+        PREFIX
+      )
     ).toBe(null);
   });
 });

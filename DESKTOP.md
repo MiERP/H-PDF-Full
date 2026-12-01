@@ -107,7 +107,9 @@ Lưu ý khi làm việc:
 - **Tải Electron chậm:** đặt `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` và `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/` trước khi `npm install` hoặc đóng gói.
 - **Menu dành cho lập trình viên** (Tải lại, Tải lại hoàn toàn, Công cụ nhà phát triển) chỉ hiện khi chạy từ mã nguồn, không có trong bản cài.
 - **Thử in mà không ra giấy:** đặt biến `CIT_PRINT_TO_FILE` thành đường dẫn một tệp PDF; lệnh in sẽ ghi bố cục in ra tệp đó thay vì gửi tới máy in.
-- Fork này **không có CI**: chạy `npx tsc --noEmit` và `npm run test:run` bằng tay trước khi phát hành.
+- **CI** (`.github/workflows/ci.yml`) chạy `tsc`, test, coverage, lint và audit phụ thuộc ở mỗi lần push lên `main`/`lite` và mỗi pull request. Khi phát hành, `npm run release` vẫn chạy `npx tsc --noEmit` và `npm run test:run` một lần nữa trên cây đang release.
+- **Preload chạy trong sandbox** (`sandbox: true`): `desktop/src/preload.ts` được build thành một tệp CommonJS `desktop/dist/preload.cjs`; đừng thêm import nào khác ngoài `electron` vào preload vì renderer sandbox không tải được module khác.
+- **Quyền đọc tệp theo từng cửa sổ:** `allowedOpenPaths`/`savedDownloads` trong `desktop/src/main.ts` là `Map` theo `webContents.id`; mỗi cửa sổ chỉ đọc được tệp do chính nó nhận (mở từ hệ điều hành, chọn trong trang, kết quả vừa lưu) hoặc tệp trong danh sách **Mở gần đây**. Danh sách gần đây là dùng chung, người dùng nhìn thấy, nên đây là ranh giới tin cậy đã biết: renderer bị chiếm quyền có thể đọc tối đa 10 tệp gần đây, nhưng không đọc được tài liệu tuỳ ý hay tài liệu đang mở ở cửa sổ khác.
 
 ---
 

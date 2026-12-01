@@ -15,7 +15,7 @@ interface ReleaseAsset {
   name?: unknown;
   browser_download_url?: unknown;
   size?: unknown;
-  /** "sha256:<hex>", given by GitHub for newer uploads. */
+  /** "sha256:<hex>", computed by GitHub for the uploaded file. */
   digest?: unknown;
 }
 
@@ -26,20 +26,19 @@ const INSTALLER_NAME: Record<string, RegExp> = {
 };
 const HEX_64 = /^[0-9a-f]{64}$/;
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /**
- * The release's Setup.exe and its SHA-256: from the asset's digest, else
- * from the release notes ("`<name>`: `<hex>`", as each release lists them).
+ * The release's Setup.exe and its SHA-256, taken only from the asset's own
+ * `digest` (GitHub computes it from the uploaded bytes). Release notes are
+ * deliberately not used: they are free text, so a rewritten note could point
+ * the check at a different file than the one GitHub actually serves.
+ *
  * `arch` is the running app's (process.arch): a 32-bit app takes the x86
- * installer, never the x64 one, which would not run there.
- * Null when there is no installer for it from our releases or no hash to
- * check it with: the app then sends the user to the download page instead.
+ * installer, never the x64 one, which would not run there. Null when there is
+ * no installer for it from our releases or GitHub gives no digest to check
+ * it with: the app then sends the user to the download page instead.
  */
 export function findInstaller(
-  release: { assets?: unknown; body?: unknown },
+  release: { assets?: unknown },
   downloadPrefix: string,
   arch = 'x64'
 ): ReleaseInstaller | null {
@@ -56,15 +55,9 @@ export function findInstaller(
   const url = asset.browser_download_url;
   if (typeof url !== 'string' || !url.startsWith(downloadPrefix)) return null;
 
-  let sha256 = '';
-  if (typeof asset.digest === 'string' && asset.digest.startsWith('sha256:')) {
-    sha256 = asset.digest.slice('sha256:'.length).toLowerCase();
-  } else if (typeof release.body === 'string') {
-    const match = new RegExp(
-      `${escapeRegExp(name)}\`?\\s*[:：]\\s*\`?([0-9a-fA-F]{64})`
-    ).exec(release.body);
-    if (match) sha256 = match[1].toLowerCase();
-  }
+  const digest = asset.digest;
+  if (typeof digest !== 'string' || !digest.startsWith('sha256:')) return null;
+  const sha256 = digest.slice('sha256:'.length).toLowerCase();
   if (!HEX_64.test(sha256)) return null;
 
   return {

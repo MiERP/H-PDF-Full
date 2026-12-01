@@ -75,9 +75,41 @@ let activeWindow: BrowserWindow | null = null;
 let modulesManager: ModulesManager | null = null;
 let iconPath = '';
 
-// Files the user explicitly handed to the app (OS "Open with", File > Open).
-// The renderer may only read paths that are in this set.
-const allowedOpenPaths = new Set<string>();
+// Files the user explicitly handed to a window (OS "Open with", File > Open,
+// a file picked in the page, a result it saved). Keyed by webContents id: a
+// window gets the documents it received itself, plus the persisted recent
+// files it asks to list (one shared, user-visible list for the whole app).
+const allowedOpenPaths = new Map<number, Set<string>>();
+// Results the user saved in this session, per window. The page may ask to
+// reveal or open only these, never a path of its own choosing.
+const savedDownloads = new Map<number, Set<string>>();
+
+function allowPath(id: number, filePath: string): void {
+  const paths = allowedOpenPaths.get(id) ?? new Set<string>();
+  paths.add(filePath);
+  allowedOpenPaths.set(id, paths);
+}
+
+function isAllowedPath(id: number, filePath: unknown): filePath is string {
+  return (
+    typeof filePath === 'string' &&
+    (allowedOpenPaths.get(id)?.has(filePath) ?? false)
+  );
+}
+
+function rememberDownload(id: number, filePath: string): void {
+  const paths = savedDownloads.get(id) ?? new Set<string>();
+  paths.add(filePath);
+  savedDownloads.set(id, paths);
+}
+
+function isSavedDownload(id: number, filePath: unknown): filePath is string {
+  return (
+    typeof filePath === 'string' &&
+    (savedDownloads.get(id)?.has(filePath) ?? false)
+  );
+}
+
 // One file waiting to be picked up, per window (keyed by webContents id).
 const pendingOpenFiles = new Map<number, string>();
 // The installer found by each window's last update check. Keyed by webContents
@@ -98,12 +130,12 @@ function findPdfArg(argv: string[], cwd = process.cwd()): string | null {
 // Hands a file to the active window. Its page decides what happens next: a
 // window that already shows a document asks for a new window instead.
 function queueOpenFile(filePath: string) {
-  allowedOpenPaths.add(filePath);
   if (!activeWindow) {
     if (app.isReady()) createWindow(filePath);
     else startupFile = filePath;
     return;
   }
+  allowPath(activeWindow.webContents.id, filePath);
   pendingOpenFiles.set(activeWindow.webContents.id, filePath);
   activeWindow.webContents.send(IPC_CHANNELS.FILE_OPENED);
 }
@@ -161,10 +193,6 @@ function setupApp() {
   watchDownloads();
 }
 
-// Results the user saved in this session. The page may ask to reveal or
-// open only these, never a path of its own choosing.
-const savedDownloads = new Set<string>();
-
 // Document types that are safe to hand to their default program. Anything
 // that could run code (exe, bat, html, svg...) is left out on purpose.
 const OPENABLE_EXTENSIONS = new Set([
@@ -204,8 +232,7 @@ ipcMain.handle(
     const id = event.sender.id;
     if (
       (mode !== 'overwrite' && mode !== 'saveAs') ||
-      typeof filePath !== 'string' ||
-      !allowedOpenPaths.has(filePath) ||
+      !isAllowedPath(id, filePath) ||
       path.extname(filePath).toLowerCase() !== '.pdf'
     ) {
       saveTargets.delete(id);
@@ -342,8 +369,8 @@ function watchDownloads() {
       if (state !== 'completed' || !filePath) return;
       const extension = path.extname(filePath).toLowerCase();
       const isPdf = extension === '.pdf';
-      savedDownloads.add(filePath);
-      if (isPdf) allowedOpenPaths.add(filePath);
+      rememberDownload(contents.id, filePath);
+      if (isPdf) allowPath(contents.id, filePath);
       if (contents.isDestroyed()) return;
       const saved: SavedDownload = {
         path: filePath,
@@ -360,8 +387,8 @@ function watchDownloads() {
 
 ipcMain.handle(
   IPC_CHANNELS.SHOW_SAVED_IN_FOLDER,
-  (_event, filePath: unknown): boolean => {
-    if (typeof filePath !== 'string' || !savedDownloads.has(filePath)) {
+  (event, filePath: unknown): boolean => {
+    if (!isSavedDownload(event.sender.id, filePath)) {
       return false;
     }
     shell.showItemInFolder(filePath);
@@ -371,8 +398,8 @@ ipcMain.handle(
 
 ipcMain.handle(
   IPC_CHANNELS.OPEN_SAVED_FILE,
-  async (_event, filePath: unknown): Promise<boolean> => {
-    if (typeof filePath !== 'string' || !savedDownloads.has(filePath)) {
+  async (event, filePath: unknown): Promise<boolean> => {
+    if (!isSavedDownload(event.sender.id, filePath)) {
       return false;
     }
     if (!OPENABLE_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
@@ -403,20 +430,27 @@ function createWindow(filePath?: string): BrowserWindow {
     icon: iconPath,
     backgroundColor: '#1f2328',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       // Tools render PDF pages on canvases. With throttling on, that work
       // pauses whenever the window is minimised or covered, so a long
       // conversion would stall until the user comes back.
       backgroundThrottling: false,
-      sandbox: false,
+      // The pages display untrusted documents and run WASM engines: keep the
+      // renderer sandboxed so a renderer exploit cannot reach Node. A sandboxed
+      // preload cannot load ES modules or project files, so the build bundles
+      // preload.ts into one CommonJS file that only requires `electron`.
+      sandbox: true,
       webSecurity: true,
     },
   });
 
   const contentsId = win.webContents.id;
-  if (filePath) pendingOpenFiles.set(contentsId, filePath);
+  if (filePath) {
+    allowPath(contentsId, filePath);
+    pendingOpenFiles.set(contentsId, filePath);
+  }
   activeWindow = win;
   win.on('focus', () => {
     activeWindow = win;
@@ -467,6 +501,8 @@ function createWindow(filePath?: string): BrowserWindow {
   win.on('closed', () => {
     pendingOpenFiles.delete(contentsId);
     pendingInstallers.delete(contentsId);
+    allowedOpenPaths.delete(contentsId);
+    savedDownloads.delete(contentsId);
     if (activeWindow === win) {
       activeWindow = BrowserWindow.getAllWindows()[0] ?? null;
     }
@@ -618,8 +654,8 @@ ipcMain.handle(IPC_CHANNELS.TAKE_OPENED_FILE, (event): OpenedFile | null => {
 // both stay open side by side.
 ipcMain.handle(
   IPC_CHANNELS.OPEN_IN_NEW_WINDOW,
-  (_event, filePath: unknown): boolean => {
-    if (typeof filePath !== 'string' || !allowedOpenPaths.has(filePath)) {
+  (event, filePath: unknown): boolean => {
+    if (!isAllowedPath(event.sender.id, filePath)) {
       return false;
     }
     createWindow(filePath);
@@ -629,8 +665,8 @@ ipcMain.handle(
 
 ipcMain.handle(
   IPC_CHANNELS.READ_OPENED_FILE,
-  async (_event, filePath: string): Promise<Uint8Array> => {
-    if (!allowedOpenPaths.has(filePath)) {
+  async (event, filePath: string): Promise<Uint8Array> => {
+    if (!isAllowedPath(event.sender.id, filePath)) {
       throw new Error('File was not opened by the user');
     }
     return fs.promises.readFile(filePath);
@@ -650,7 +686,7 @@ ipcMain.handle(
 // same way as one opened from the OS. The path comes from the preload.
 ipcMain.handle(
   IPC_CHANNELS.REGISTER_PICKED_FILE,
-  async (_event, filePath: unknown): Promise<OpenedFile | null> => {
+  async (event, filePath: unknown): Promise<OpenedFile | null> => {
     if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) return null;
     if (path.extname(filePath).toLowerCase() !== '.pdf') return null;
     try {
@@ -658,7 +694,7 @@ ipcMain.handle(
     } catch {
       return null;
     }
-    allowedOpenPaths.add(filePath);
+    allowPath(event.sender.id, filePath);
     return { path: filePath, name: path.basename(filePath) };
   }
 );
@@ -712,8 +748,8 @@ function writeRecentFiles(list: RecentFile[]): void {
 
 ipcMain.handle(
   IPC_CHANNELS.NOTE_RECENT_FILE,
-  (_event, filePath: unknown): boolean => {
-    if (typeof filePath !== 'string' || !allowedOpenPaths.has(filePath)) {
+  (event, filePath: unknown): boolean => {
+    if (!isAllowedPath(event.sender.id, filePath)) {
       return false;
     }
     const list = readRecentFiles().filter((item) => item.path !== filePath);
@@ -728,7 +764,7 @@ ipcMain.handle(
 // the page read it again. Files that are gone are left out.
 ipcMain.handle(
   IPC_CHANNELS.LIST_RECENT_FILES,
-  async (): Promise<OpenedFile[]> => {
+  async (event): Promise<OpenedFile[]> => {
     const files: OpenedFile[] = [];
     for (const { path: filePath, at } of readRecentFiles()) {
       try {
@@ -736,7 +772,7 @@ ipcMain.handle(
       } catch {
         continue;
       }
-      allowedOpenPaths.add(filePath);
+      allowPath(event.sender.id, filePath);
       files.push({
         path: filePath,
         name: path.basename(filePath),
@@ -783,11 +819,12 @@ ipcMain.handle(
       }
       if (!response.ok) return { ok: false, current, error: 'network' };
 
+      // `assets` carries GitHub's own sha256 digest for each uploaded file;
+      // it is the only hash the updater accepts (see release-installer.ts).
       const release = (await response.json()) as {
         tag_name?: unknown;
         html_url?: unknown;
         assets?: unknown;
-        body?: unknown;
       };
       if (typeof release.tag_name !== 'string') {
         return { ok: false, current, error: 'network' };
@@ -1338,7 +1375,7 @@ app.on('open-file', (event, filePath) => {
 app.whenReady().then(() => {
   setupApp();
   const firstFile = findPdfArg(process.argv) ?? startupFile;
-  if (firstFile) allowedOpenPaths.add(firstFile);
+  // createWindow() grants the path to the window it opens.
   createWindow(firstFile ?? undefined);
 
   setUiLanguage(readSavedLanguage());

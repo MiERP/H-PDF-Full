@@ -239,7 +239,7 @@ function publishRelease({ tag, repo, productName, version, assets, notesPath }) 
     capture('gh', ['release', 'view', tag, '--repo', repo]);
     exists = true;
   } catch {
-    exists = false;
+    // No release for this tag yet.
   }
 
   if (exists) {
