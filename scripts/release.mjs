@@ -218,8 +218,12 @@ function openLiteEdition() {
     );
   }
   const gitLite = (gitArgs) => capture('git', ['-C', dir, ...gitArgs]);
-  const runLite = (command, commandArgs) =>
-    execFileSync(command, commandArgs, { cwd: dir, stdio: 'inherit' });
+  const runLite = (command, commandArgs, options = {}) =>
+    execFileSync(command, commandArgs, {
+      cwd: dir,
+      stdio: 'inherit',
+      ...options,
+    });
 
   const branch = gitLite(['rev-parse', '--abbrev-ref', 'HEAD']);
   if (branch !== 'lite') {
@@ -264,7 +268,11 @@ function openLiteEdition() {
     },
     build() {
       console.log('🔨 Building the Lite installer...');
-      runLite(npm, ['run', 'desktop:dist']);
+      // npm is a .cmd shim on Windows, and Node refuses to spawn .cmd files
+      // without a shell (EINVAL). The arguments are fixed strings, never input.
+      runLite(npm, ['run', 'desktop:dist'], {
+        shell: process.platform === 'win32',
+      });
     },
     commit(version) {
       const message = `Release v${version}`;
