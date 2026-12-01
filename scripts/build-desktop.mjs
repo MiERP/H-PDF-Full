@@ -42,12 +42,15 @@ execSync('npx vite build', {
     // Desktop branding defaults; override by setting these before running.
     VITE_BRAND_NAME: 'H-PDF-Full',
     VITE_BRAND_LOGO: 'images/h-pdf-logo.svg',
-    VITE_FOOTER_TEXT:
-      '© 2026 H-PDF-Full · Phạm Văn Long - HAVS. Phần mềm tự do, phát hành theo AGPL-3.0. Dựa trên BentoPDF.',
     VITE_DEFAULT_LANGUAGE: 'vi',
     // OCR language packs offered as downloads (desktop/app/modules-manifest.json).
     VITE_TESSERACT_AVAILABLE_LANGUAGES: 'vie,eng',
     ...process.env,
+    // Set after the environment on purpose: the author notice is fixed, so no
+    // build variable can replace it. Users see it in the status bar, which the
+    // render tests in src/tests/brand-notice.test.ts cover.
+    VITE_FOOTER_TEXT:
+      'H-PDF là sản phẩm của tác giả Phạm Văn Long, nghiêm cấm mọi hành vi thương mại.',
     VITE_DESKTOP: 'true',
     SIMPLE_MODE: 'true',
     APP_VERSION: appVersion,
