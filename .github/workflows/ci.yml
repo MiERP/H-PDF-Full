@@ -62,6 +62,11 @@ jobs:
       - name: Audit shipped dependencies
         run: npm audit --omit=dev --audit-level=high
 
+      # The desktop app has its own package.json/lockfile (tar for module
+      # extraction), so the root audit above would miss it.
+      - name: Audit shipped desktop dependencies
+        run: npm audit --prefix desktop --omit=dev --audit-level=high
+
   audit-dev:
     name: Full dependency audit (informational)
     runs-on: ubuntu-latest

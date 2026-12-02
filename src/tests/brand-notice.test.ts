@@ -62,10 +62,12 @@ describe('author notice', () => {
 
     expect(build).toContain(AUTHOR_NOTICE);
     // The notice must be set after `...process.env` so a build-time
-    // VITE_FOOTER_TEXT cannot override the fixed author notice.
+    // VITE_FOOTER_TEXT cannot override the fixed author notice. Match the
+    // assignment itself, not a comment that merely mentions the name.
     const envSpreadIndex = build.indexOf('...process.env');
-    const footerTextIndex = build.indexOf('VITE_FOOTER_TEXT');
+    const footerTextIndex = build.indexOf('VITE_FOOTER_TEXT:');
     expect(envSpreadIndex).toBeGreaterThanOrEqual(0);
     expect(footerTextIndex).toBeGreaterThan(envSpreadIndex);
+    expect(build.indexOf('VITE_FOOTER_TEXT:', footerTextIndex + 1)).toBe(-1);
   });
 });

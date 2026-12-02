@@ -313,6 +313,29 @@ function openLiteEdition() {
         // Nothing to restore.
       }
     },
+    /**
+     * `--skip-build` republishes artifacts already in release/. The Lite side
+     * must really be at this version: after a failed run that was reset (or
+     * never committed), its source archive would silently carry the older
+     * version, while the Full side fails closed on the artifact name.
+     */
+    assertReady(expectedVersion) {
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+      if (pkg.version !== expectedVersion) {
+        fail(
+          `The Lite worktree is at ${pkg.version}, expected ${expectedVersion}. ` +
+            'Run a full release (without --skip-build) so the Lite branch is bumped and committed.'
+        );
+      }
+      const head = gitLite(['log', '-1', '--format=%s']).trim();
+      const expectedCommit = `Release v${expectedVersion}`;
+      if (head !== expectedCommit) {
+        fail(
+          `The Lite worktree's HEAD is "${head}", expected "${expectedCommit}". ` +
+            'Re-run a full release so the Lite source archive matches its installers.'
+        );
+      }
+    },
   };
 }
 
@@ -463,6 +486,7 @@ function main() {
 
     let liteInstallers = [];
     if (lite) {
+      if (reuseBuild) lite.assertReady(version);
       if (!reuseBuild) lite.bumpTo(version);
       if (!reuseBuild) lite.build();
       liteInstallers = releaseArtifacts(lite.dir, lite.productName, version);
