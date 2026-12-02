@@ -35,6 +35,14 @@
 - 🧰 **Đủ việc văn phòng.** Hơn 100 công cụ: gộp, tách, nén, chuyển Word/Excel/PowerPoint, OCR bản scan, ký số, đặt mật khẩu…
 - 🆓 **Miễn phí, mã nguồn mở.** Phát hành theo giấy phép GNU AGPL-3.0, không có bản thương mại đóng nguồn.
 
+## Có gì mới
+
+**Bản 1.0.7 — 02/12/2026**
+
+- **Bảo mật desktop:** giao diện chạy trong sandbox của Electron; mỗi cửa sổ chỉ đọc được những tệp do chính người dùng mở trong cửa sổ đó.
+- **Cập nhật có xác minh:** bộ cài tải về được đối chiếu SHA-256 với mã băm GitHub công bố trước khi chạy; bộ xử lý tải thêm được kiểm tra SHA-512.
+- **Sửa lỗi:** thông báo tác giả ở thanh trạng thái hiển thị đúng, và build bản Lite trên Windows không còn lỗi.
+
 ## Tính năng
 
 ### Làm việc ngay trên tài liệu đang mở
