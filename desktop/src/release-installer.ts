@@ -2,6 +2,11 @@
  * Picks the Windows installer out of a GitHub release, for "Update and
  * restart". Kept free of Electron imports so it can be unit-tested.
  */
+import { createHash } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 export interface ReleaseInstaller {
   name: string;
@@ -66,4 +71,49 @@ export function findInstaller(
     size: typeof asset.size === 'number' ? asset.size : 0,
     sha256,
   };
+}
+
+/**
+ * True when the bytes we downloaded hash to the digest GitHub published for
+ * the asset. A mismatch means the download was rewritten (proxy, mirror,
+ * local tampering) and must not be launched.
+ */
+export function installerDigestMatches(
+  expected: string,
+  actual: string
+): boolean {
+  // findInstaller only returns a validated lowercase 64-hex digest; checking
+  // it again keeps an empty or malformed expectation from matching anything.
+  return /^[0-9a-f]{64}$/.test(expected) && expected === actual;
+}
+
+/**
+ * Writes `source` to `dest` while hashing the bytes as they pass, and returns
+ * the lowercase hex SHA-256. On any failure the partial file is removed, so a
+ * truncated or rewritten download is never left behind to be launched.
+ */
+export async function writeFileWithSha256(
+  source: AsyncIterable<Uint8Array>,
+  dest: string,
+  onProgress?: (received: number) => void
+): Promise<string> {
+  const hash = createHash('sha256');
+  let received = 0;
+  const meter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      hash.update(chunk);
+      received += chunk.length;
+      onProgress?.(received);
+      callback(null, chunk);
+    },
+  });
+  try {
+    // `pipeline` destroys both streams on failure and surfaces disk errors
+    // (ENOSPC, a locked file) instead of escaping as an unhandled rejection.
+    await pipeline(Readable.from(source), meter, createWriteStream(dest));
+  } catch (error) {
+    await rm(dest, { force: true }).catch(() => {});
+    throw error;
+  }
+  return hash.digest('hex');
 }

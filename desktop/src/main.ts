@@ -4,8 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import {
   app,
   BrowserWindow,
@@ -22,7 +21,13 @@ import { looksLikePdf } from './pdf-bytes.js';
 import { ModulesManager } from './modules-manager.js';
 import { fill, setUiLanguage, ui } from './ui-strings.js';
 import { isNewerVersion } from './version.js';
-import { findInstaller, type ReleaseInstaller } from './release-installer.js';
+import { PathAllowlist } from './path-allowlist.js';
+import {
+  findInstaller,
+  installerDigestMatches,
+  writeFileWithSha256,
+  type ReleaseInstaller,
+} from './release-installer.js';
 import {
   IPC_CHANNELS,
   PRINT_DUPLEX_MODES,
@@ -79,36 +84,10 @@ let iconPath = '';
 // a file picked in the page, a result it saved). Keyed by webContents id: a
 // window gets the documents it received itself, plus the persisted recent
 // files it asks to list (one shared, user-visible list for the whole app).
-const allowedOpenPaths = new Map<number, Set<string>>();
+const allowedOpenPaths = new PathAllowlist();
 // Results the user saved in this session, per window. The page may ask to
 // reveal or open only these, never a path of its own choosing.
-const savedDownloads = new Map<number, Set<string>>();
-
-function allowPath(id: number, filePath: string): void {
-  const paths = allowedOpenPaths.get(id) ?? new Set<string>();
-  paths.add(filePath);
-  allowedOpenPaths.set(id, paths);
-}
-
-function isAllowedPath(id: number, filePath: unknown): filePath is string {
-  return (
-    typeof filePath === 'string' &&
-    (allowedOpenPaths.get(id)?.has(filePath) ?? false)
-  );
-}
-
-function rememberDownload(id: number, filePath: string): void {
-  const paths = savedDownloads.get(id) ?? new Set<string>();
-  paths.add(filePath);
-  savedDownloads.set(id, paths);
-}
-
-function isSavedDownload(id: number, filePath: unknown): filePath is string {
-  return (
-    typeof filePath === 'string' &&
-    (savedDownloads.get(id)?.has(filePath) ?? false)
-  );
-}
+const savedDownloads = new PathAllowlist();
 
 // One file waiting to be picked up, per window (keyed by webContents id).
 const pendingOpenFiles = new Map<number, string>();
@@ -135,7 +114,7 @@ function queueOpenFile(filePath: string) {
     else startupFile = filePath;
     return;
   }
-  allowPath(activeWindow.webContents.id, filePath);
+  allowedOpenPaths.allow(activeWindow.webContents.id, filePath);
   pendingOpenFiles.set(activeWindow.webContents.id, filePath);
   activeWindow.webContents.send(IPC_CHANNELS.FILE_OPENED);
 }
@@ -232,7 +211,7 @@ ipcMain.handle(
     const id = event.sender.id;
     if (
       (mode !== 'overwrite' && mode !== 'saveAs') ||
-      !isAllowedPath(id, filePath) ||
+      !allowedOpenPaths.allows(id, filePath) ||
       path.extname(filePath).toLowerCase() !== '.pdf'
     ) {
       saveTargets.delete(id);
@@ -367,11 +346,11 @@ function watchDownloads() {
         }
       }
       if (state !== 'completed' || !filePath) return;
+      if (contents.isDestroyed()) return;
       const extension = path.extname(filePath).toLowerCase();
       const isPdf = extension === '.pdf';
-      rememberDownload(contents.id, filePath);
-      if (isPdf) allowPath(contents.id, filePath);
-      if (contents.isDestroyed()) return;
+      savedDownloads.allow(contents.id, filePath);
+      if (isPdf) allowedOpenPaths.allow(contents.id, filePath);
       const saved: SavedDownload = {
         path: filePath,
         name: path.basename(filePath),
@@ -388,7 +367,7 @@ function watchDownloads() {
 ipcMain.handle(
   IPC_CHANNELS.SHOW_SAVED_IN_FOLDER,
   (event, filePath: unknown): boolean => {
-    if (!isSavedDownload(event.sender.id, filePath)) {
+    if (!savedDownloads.allows(event.sender.id, filePath)) {
       return false;
     }
     shell.showItemInFolder(filePath);
@@ -399,7 +378,7 @@ ipcMain.handle(
 ipcMain.handle(
   IPC_CHANNELS.OPEN_SAVED_FILE,
   async (event, filePath: unknown): Promise<boolean> => {
-    if (!isSavedDownload(event.sender.id, filePath)) {
+    if (!savedDownloads.allows(event.sender.id, filePath)) {
       return false;
     }
     if (!OPENABLE_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
@@ -448,7 +427,7 @@ function createWindow(filePath?: string): BrowserWindow {
 
   const contentsId = win.webContents.id;
   if (filePath) {
-    allowPath(contentsId, filePath);
+    allowedOpenPaths.allow(contentsId, filePath);
     pendingOpenFiles.set(contentsId, filePath);
   }
   activeWindow = win;
@@ -501,8 +480,9 @@ function createWindow(filePath?: string): BrowserWindow {
   win.on('closed', () => {
     pendingOpenFiles.delete(contentsId);
     pendingInstallers.delete(contentsId);
-    allowedOpenPaths.delete(contentsId);
-    savedDownloads.delete(contentsId);
+    saveTargets.delete(contentsId);
+    allowedOpenPaths.forget(contentsId);
+    savedDownloads.forget(contentsId);
     if (activeWindow === win) {
       activeWindow = BrowserWindow.getAllWindows()[0] ?? null;
     }
@@ -655,7 +635,7 @@ ipcMain.handle(IPC_CHANNELS.TAKE_OPENED_FILE, (event): OpenedFile | null => {
 ipcMain.handle(
   IPC_CHANNELS.OPEN_IN_NEW_WINDOW,
   (event, filePath: unknown): boolean => {
-    if (!isAllowedPath(event.sender.id, filePath)) {
+    if (!allowedOpenPaths.allows(event.sender.id, filePath)) {
       return false;
     }
     createWindow(filePath);
@@ -666,7 +646,7 @@ ipcMain.handle(
 ipcMain.handle(
   IPC_CHANNELS.READ_OPENED_FILE,
   async (event, filePath: string): Promise<Uint8Array> => {
-    if (!isAllowedPath(event.sender.id, filePath)) {
+    if (!allowedOpenPaths.allows(event.sender.id, filePath)) {
       throw new Error('File was not opened by the user');
     }
     return fs.promises.readFile(filePath);
@@ -694,7 +674,7 @@ ipcMain.handle(
     } catch {
       return null;
     }
-    allowPath(event.sender.id, filePath);
+    allowedOpenPaths.allow(event.sender.id, filePath);
     return { path: filePath, name: path.basename(filePath) };
   }
 );
@@ -749,7 +729,7 @@ function writeRecentFiles(list: RecentFile[]): void {
 ipcMain.handle(
   IPC_CHANNELS.NOTE_RECENT_FILE,
   (event, filePath: unknown): boolean => {
-    if (!isAllowedPath(event.sender.id, filePath)) {
+    if (!allowedOpenPaths.allows(event.sender.id, filePath)) {
       return false;
     }
     const list = readRecentFiles().filter((item) => item.path !== filePath);
@@ -772,7 +752,7 @@ ipcMain.handle(
       } catch {
         continue;
       }
-      allowPath(event.sender.id, filePath);
+      allowedOpenPaths.allow(event.sender.id, filePath);
       files.push({
         path: filePath,
         name: path.basename(filePath),
@@ -879,29 +859,13 @@ async function downloadInstaller(
   }
   const total =
     Number(response.headers.get('content-length')) || installer.size || 0;
-  const hash = crypto.createHash('sha256');
-  let received = 0;
-  const meter = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      hash.update(chunk);
-      received += chunk.length;
-      onProgress({ received, total });
-      callback(null, chunk);
-    },
-  });
-  try {
-    // `pipeline` destroys both streams on failure and surfaces disk errors
-    // (ENOSPC, a locked file) instead of crashing the main process.
-    await pipeline(
-      Readable.fromWeb(response.body as never),
-      meter,
-      fs.createWriteStream(dest)
-    );
-  } catch (e) {
-    await fs.promises.rm(dest, { force: true }).catch(() => {});
-    throw e;
-  }
-  return hash.digest('hex');
+  // The stream is hashed as it is written and a failed download is removed,
+  // so a truncated or rewritten installer is never left behind to be run.
+  return writeFileWithSha256(
+    Readable.fromWeb(response.body as never),
+    dest,
+    (received) => onProgress({ received, total })
+  );
 }
 
 ipcMain.handle(
@@ -926,7 +890,7 @@ ipcMain.handle(
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: false, error: 'download' };
     }
-    if (sha256 !== installer.sha256) {
+    if (!installerDigestMatches(installer.sha256, sha256)) {
       console.warn('[Main] Update hash mismatch:', sha256, installer.sha256);
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: false, error: 'verify' };

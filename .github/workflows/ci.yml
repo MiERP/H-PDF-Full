@@ -38,6 +38,11 @@ jobs:
         env:
           HUSKY: '0'
 
+      # The main process has its own lockfile (tar); the desktop typecheck and
+      # archive-extraction test must see the version that actually ships.
+      - name: Install desktop dependencies
+        run: npm ci --prefix desktop --no-audit --no-fund
+
       - name: Typecheck the web app
         run: npx tsc --noEmit
 
@@ -61,6 +66,11 @@ jobs:
       # Only what ships to users; build tooling lives in devDependencies.
       - name: Audit shipped dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      # The desktop app has its own package.json/lockfile (tar for module
+      # extraction), so the root audit above would miss it.
+      - name: Audit shipped desktop dependencies
+        run: npm audit --prefix desktop --omit=dev --audit-level=high
 
   audit-dev:
     name: Full dependency audit (informational)
