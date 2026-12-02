@@ -29,8 +29,34 @@ export function buildChecksums(checksums) {
   );
 }
 
-function downloadList(repo, tag, names) {
-  const base = DOWNLOAD_BASE(repo, tag);
+/**
+ * The `--skip-build` republish path must not pick up a Lite worktree that is
+ * not at this release: its installers are on disk, but a source archive made
+ * from a rewound branch would carry the previous version. Returns an error
+ * message, or null when the Lite checkout matches the release.
+ */
+export function liteReleaseStateError({
+  packageVersion,
+  headSubject,
+  expectedVersion,
+}) {
+  if (packageVersion !== expectedVersion) {
+    return (
+      `The Lite worktree is at ${packageVersion}, expected ${expectedVersion}. ` +
+      'Run a full release (without --skip-build) so the Lite branch is bumped and committed.'
+    );
+  }
+  const expectedCommit = `Release v${expectedVersion}`;
+  if (headSubject !== expectedCommit) {
+    return (
+      `The Lite worktree's HEAD is "${headSubject}", expected "${expectedCommit}". ` +
+      'Re-run a full release so the Lite source archive matches its installers.'
+    );
+  }
+  return null;
+}
+
+function downloadList(repo, tag, names) {  const base = DOWNLOAD_BASE(repo, tag);
   return names
     .map((name) => `- [${name}](${base}/${name})`)
     .join('\n');

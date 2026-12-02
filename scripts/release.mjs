@@ -58,7 +58,7 @@ import {
   readAppVersion,
   setAppVersion,
 } from './version.mjs';
-import { buildChecksums, buildReleaseNotes } from './release-notes.mjs';
+import { buildChecksums, buildReleaseNotes, liteReleaseStateError } from './release-notes.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -321,20 +321,13 @@ function openLiteEdition() {
      */
     assertReady(expectedVersion) {
       const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-      if (pkg.version !== expectedVersion) {
-        fail(
-          `The Lite worktree is at ${pkg.version}, expected ${expectedVersion}. ` +
-            'Run a full release (without --skip-build) so the Lite branch is bumped and committed.'
-        );
-      }
       const head = gitLite(['log', '-1', '--format=%s']).trim();
-      const expectedCommit = `Release v${expectedVersion}`;
-      if (head !== expectedCommit) {
-        fail(
-          `The Lite worktree's HEAD is "${head}", expected "${expectedCommit}". ` +
-            'Re-run a full release so the Lite source archive matches its installers.'
-        );
-      }
+      const error = liteReleaseStateError({
+        packageVersion: pkg.version,
+        headSubject: head,
+        expectedVersion,
+      });
+      if (error) fail(error);
     },
   };
 }

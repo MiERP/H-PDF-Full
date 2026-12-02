@@ -74,6 +74,20 @@ export function findInstaller(
 }
 
 /**
+ * True when the bytes we downloaded hash to the digest GitHub published for
+ * the asset. A mismatch means the download was rewritten (proxy, mirror,
+ * local tampering) and must not be launched.
+ */
+export function installerDigestMatches(
+  expected: string,
+  actual: string
+): boolean {
+  // findInstaller only returns a validated lowercase 64-hex digest; checking
+  // it again keeps an empty or malformed expectation from matching anything.
+  return /^[0-9a-f]{64}$/.test(expected) && expected === actual;
+}
+
+/**
  * Writes `source` to `dest` while hashing the bytes as they pass, and returns
  * the lowercase hex SHA-256. On any failure the partial file is removed, so a
  * truncated or rewritten download is never left behind to be launched.

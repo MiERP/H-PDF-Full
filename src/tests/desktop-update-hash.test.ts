@@ -9,7 +9,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { writeFileWithSha256 } from '../../desktop/src/release-installer';
+import {
+  installerDigestMatches,
+  writeFileWithSha256,
+} from '../../desktop/src/release-installer';
 
 const dirs: string[] = [];
 
@@ -38,19 +41,32 @@ describe('writeFileWithSha256', () => {
     expect(readFileSync(file)).toEqual(bytes);
   });
 
-  it('returns a different hash when the downloaded bytes were rewritten', async () => {
+  it('refuses an installer whose bytes were rewritten', async () => {
     const file = path.join(tempDir(), 'setup.exe');
-    const expected = Buffer.from('genuine installer');
+    const genuine = Buffer.from('genuine installer');
     const tampered = Buffer.from('tampered installer');
 
-    const actual = await writeFileWithSha256(
+    // GitHub's digest for the genuine asset.
+    const published = sha256(genuine);
+    const downloaded = await writeFileWithSha256(
       Readable.from([tampered]),
       file
     );
 
     // The caller compares this with GitHub's digest; a mismatch refuses to
-    // launch the installer (main.ts INSTALL_UPDATE).
-    expect(actual).not.toBe(sha256(expected));
+    // launch the installer (main.ts INSTALL_UPDATE -> error 'verify').
+    expect(installerDigestMatches(published, downloaded)).toBe(false);
+    expect(installerDigestMatches(published, sha256(genuine))).toBe(true);
+  });
+
+  it('accepts only an exact digest match', () => {
+    const digest = 'a'.repeat(64);
+
+    expect(installerDigestMatches(digest, digest)).toBe(true);
+    expect(installerDigestMatches(digest, `${'a'.repeat(63)}b`)).toBe(false);
+    expect(installerDigestMatches(digest, digest.slice(0, 63))).toBe(false);
+    expect(installerDigestMatches('', '')).toBe(false);
+    expect(installerDigestMatches('not-a-hash', 'not-a-hash')).toBe(false);
   });
 
   it('removes the partial file when the download fails midway', async () => {

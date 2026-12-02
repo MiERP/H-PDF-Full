@@ -38,6 +38,11 @@ jobs:
         env:
           HUSKY: '0'
 
+      # The main process has its own lockfile (tar); the desktop typecheck and
+      # archive-extraction test must see the version that actually ships.
+      - name: Install desktop dependencies
+        run: npm ci --prefix desktop --no-audit --no-fund
+
       - name: Typecheck the web app
         run: npx tsc --noEmit
 

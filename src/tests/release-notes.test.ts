@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildChecksums,
   buildReleaseNotes,
+  liteReleaseStateError,
 } from '../../scripts/release-notes.mjs';
 
 const HASH_A = 'a'.repeat(64);
@@ -156,5 +157,35 @@ describe('buildReleaseNotes', () => {
     expect(notes).toContain(`- [${lite.files[0]}](`);
     expect(notes).not.toContain('H-PDF-Lite-1.0.6-Source.zip');
     expect(notes).toContain(`- [${full.source}](`);
+  });
+});
+
+describe('liteReleaseStateError', () => {
+  const state = {
+    packageVersion: '1.0.7',
+    headSubject: 'Release v1.0.7',
+    expectedVersion: '1.0.7',
+  };
+
+  it('accepts a Lite worktree at the release version and commit', () => {
+    expect(liteReleaseStateError(state)).toBe(null);
+  });
+
+  it('rejects a rewound Lite worktree whose version is older', () => {
+    const error = liteReleaseStateError({
+      ...state,
+      packageVersion: '1.0.6',
+      headSubject: 'Release v1.0.6',
+    });
+    expect(error).toContain('at 1.0.6, expected 1.0.7');
+  });
+
+  it('rejects a matching version whose release commit is missing', () => {
+    const error = liteReleaseStateError({
+      ...state,
+      headSubject: 'Fix the author notice',
+    });
+    expect(error).toContain('HEAD is "Fix the author notice"');
+    expect(error).toContain('Release v1.0.7');
   });
 });

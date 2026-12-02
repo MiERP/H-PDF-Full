@@ -78,6 +78,18 @@ describe('desktop window security wiring', () => {
     );
   });
 
+  it('authorizes path checks against the calling window, never another one', () => {
+    // Every handler that accepts a path must use the event's sender. A
+    // regression to activeWindow/contentsId would silently break isolation
+    // while the pure PathAllowlist tests above still pass.
+    expect(flat).toContain('const id = event.sender.id');
+    expect(flat.match(/allowedOpenPaths\.allows\(event\.sender\.id/g)).toHaveLength(3);
+    expect(flat.match(/allowedOpenPaths\.allows\(id,/g)).toHaveLength(1);
+    expect(flat.match(/savedDownloads\.allows\(event\.sender\.id/g)).toHaveLength(2);
+    expect(flat).not.toMatch(/allowedOpenPaths\.allows\((activeWindow|contentsId)/);
+    expect(flat).not.toMatch(/savedDownloads\.allows\((activeWindow|contentsId)/);
+  });
+
   it('builds the sandboxed preload as one CommonJS file that only needs electron', () => {
     const build = read(path.join('scripts', 'build-desktop.mjs')).replace(
       /\s+/g,

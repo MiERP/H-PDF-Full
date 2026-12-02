@@ -24,6 +24,7 @@ import { isNewerVersion } from './version.js';
 import { PathAllowlist } from './path-allowlist.js';
 import {
   findInstaller,
+  installerDigestMatches,
   writeFileWithSha256,
   type ReleaseInstaller,
 } from './release-installer.js';
@@ -878,7 +879,7 @@ ipcMain.handle(
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: false, error: 'download' };
     }
-    if (sha256 !== installer.sha256) {
+    if (!installerDigestMatches(installer.sha256, sha256)) {
       console.warn('[Main] Update hash mismatch:', sha256, installer.sha256);
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: false, error: 'verify' };
